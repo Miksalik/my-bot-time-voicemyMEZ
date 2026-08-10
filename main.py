@@ -113,7 +113,7 @@ async def manage_time_roles(member, total_hours):
                 )
                 embed_lvl.add_field(name="Новая полученная роль:", value=target_role.mention)
                 embed_lvl.set_thumbnail(url=member.avatar.url if member.avatar else None)
-                embed_lvl.set_footer(text="Прогресс в стиле Steam 🎮")
+                embed_lvl.set_footer(text="Статус персонажа: Активен 🎮")
                 await log_channel.send(embed=embed_lvl)
         except Exception as e:
             print(f"[Ошибка отправки лога] Не удалось отправить сообщение в канал {LOG_CHANNEL_ID}: {e}")
