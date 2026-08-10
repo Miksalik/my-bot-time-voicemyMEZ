@@ -130,12 +130,44 @@ async def manage_time_roles(member, total_hours):
             except discord.Forbidden:
                 print(f"[Ошибка] Бот не может управлять ролью {role.name}. Поднимите его роль выше!")
 
+# НОВАЯ ФУНКЦИЯ: Ежеминутная проверка всех, кто сидит в войс-каналах прямо сейчас
+@tasks.loop(seconds=60)
+async def check_live_voice_users():
+    current_time = int(time.time())
+    for user_id, join_time in list(active_sessions.items()):
+        # Рассчитываем, сколько человек набежал с момента захода/последней проверки
+        duration = current_time - join_time
+        if duration <= 0:
+            continue
+            
+        # Обновляем сессию, чтобы время не дублировалось в следующем цикле
+        active_sessions[user_id] = current_time
+        
+        # Записываем эту минуту в базу данных
+        cursor.execute("INSERT OR IGNORE INTO users (user_id, total_seconds) VALUES (?, 0)", (user_id,))
+        cursor.execute("UPDATE users SET total_seconds = total_seconds + ? WHERE user_id = ?", (duration, user_id))
+        conn.commit()
+        
+        # Получаем обновленное время для выдачи ролей
+        cursor.execute("SELECT total_seconds FROM users WHERE user_id = ?", (user_id,))
+        res = cursor.fetchone()
+        if res:
+            total_seconds = res[0]
+            # Ищем пользователя на серверах бота и проверяем роли "на лету"
+            for guild in bot.guilds:
+                member = guild.get_member(user_id)
+                if member:
+                    await manage_time_roles(member, total_seconds / 3600)
+
 @bot.event
 async def on_ready():
     print(f"==========================================")
     print(f"Бот {bot.user} успешно запущен и готов к работе!")
     print(f"Канал для логов и команд установлен на ID: {LOG_CHANNEL_ID}")
     print(f"==========================================")
+    # Запускаем фоновую ежеминутную проверку
+    if not check_live_voice_users.is_running():
+        check_live_voice_users.start()
 
 @bot.event
 async def on_voice_state_update(member, before, after):
@@ -145,9 +177,11 @@ async def on_voice_state_update(member, before, after):
     user_id = member.id
     current_time = int(time.time())
 
+    # Вход в голосовой канал
     if before.channel is None and after.channel is not None:
         active_sessions[user_id] = current_time
 
+    # Выход из голосового канала
     elif before.channel is not None and after.channel is None:
         if user_id in active_sessions:
             join_time = active_sessions.pop(user_id)
@@ -159,15 +193,11 @@ async def on_voice_state_update(member, before, after):
 
             cursor.execute("SELECT total_seconds FROM users WHERE user_id = ?", (user_id,))
             total_seconds = cursor.fetchone()
-            
-            # Внимание: для реальной работы оставляем деление на 3600!
-            # ДЛЯ ТЕСТА: удалите '/ 3600', чтобы считать секунды как часы
             await manage_time_roles(member, total_seconds / 3600)
 
 @bot.command(name="time")
 async def show_voice_time(ctx, target_member: discord.Member = None):
     """Выводит личную статистику ИЛИ статистику другого человека"""
-    # Проверка на правильный канал (Администраторы могут использовать везде)
     if ctx.channel.id != LOG_CHANNEL_ID and ctx.author.id not in ADMIN_IDS:
         await ctx.send(f"❌ {ctx.author.mention}, эту команду можно использовать только в канале <#{LOG_CHANNEL_ID}>!", delete_after=5)
         await ctx.message.delete()
@@ -202,7 +232,6 @@ async def show_voice_time(ctx, target_member: discord.Member = None):
     hours = saved_seconds // 3600
     minutes = (saved_seconds % 3600) // 60
 
-    # Расчет времени до следующего порога
     if hours < 1:
         next_milestone_hours = 1
     elif hours < 5:
