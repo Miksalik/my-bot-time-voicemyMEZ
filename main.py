@@ -10,16 +10,16 @@ intents = discord.Intents.default()
 intents.voice_states = True
 intents.members = True
 intents.message_content = True
-intents.presences = True  # Включено для синхронизации с Presence Intent на портале
+intents.presences = True
 
 bot = commands.Bot(command_prefix="!", intents=intents)
 active_sessions = {}
 
 # === ВАЖНЫЕ НАСТРОЙКИ СЕРВЕРА ===
 ADMIN_IDS = [
-    595594811239694374, 1425121590483488848, 560073413687771138  # Впишите сюда ваш ID и ID других админов через запятую
+    546372819012345678,  # Впишите сюда ваш ID и ID других админов через запятую
 ]
-LOG_CHANNEL_ID = 1536149382469255278  # ЗАМЕНИТЕ НА ID ТЕКСТОВОГО КАНАЛА ДЛЯ СТАТИСТИКИ И ОПОВЕЩЕНИЙ
+LOG_CHANNEL_ID = 123456789012345678  # ЗАМЕНИТЕ НА ID ТЕКСТОВОГО КАНАЛА ДЛЯ СТАТИСТИКИ И ОПОВЕЩЕНИЙ
 # ===============================
 
 # Подключение базы данных SQLite
@@ -100,16 +100,12 @@ async def manage_time_roles(member, total_hours):
     if target_role not in member.roles:
         await member.add_roles(target_role)
         
-        # НАДЁЖНОЕ ПОЛУЧЕНИЕ КАНАЛА НАПРЯМУЮ С СЕРВЕРОВ DISCORD
         try:
             log_channel = await bot.fetch_channel(LOG_CHANNEL_ID)
             if log_channel:
                 hours_text = "час" if current_milestone == 1 else ("часа" if current_milestone == 5 else "часов")
-                
-                # Текстовое поздравление с упоминанием (пингом) в чат
                 await log_channel.send(f"🎉 Поздравляем {member.mention} с повышением уровня активности!")
                 
-                # Красивая карточка уровня (Embed)
                 embed_lvl = discord.Embed(
                     title="📈 Новый Уровень Голосовой Активности!",
                     description=f"Вы провели уже целых **{current_milestone}** {hours_text} в голосовых каналах сервера!",
@@ -117,7 +113,7 @@ async def manage_time_roles(member, total_hours):
                 )
                 embed_lvl.add_field(name="Новая полученная роль:", value=target_role.mention)
                 embed_lvl.set_thumbnail(url=member.avatar.url if member.avatar else None)
-                embed_lvl.set_footer(text="Статус персонажа: Активен 🎮")
+                embed_lvl.set_footer(text="Прогресс в стиле Steam 🎮")
                 await log_channel.send(embed=embed_lvl)
         except Exception as e:
             print(f"[Ошибка отправки лога] Не удалось отправить сообщение в канал {LOG_CHANNEL_ID}: {e}")
@@ -130,32 +126,32 @@ async def manage_time_roles(member, total_hours):
             except discord.Forbidden:
                 print(f"[Ошибка] Бот не может управлять ролью {role.name}. Поднимите его роль выше!")
 
-# НОВАЯ ФУНКЦИЯ: Ежеминутная проверка всех, кто сидит в войс-каналах прямо сейчас
+# Исправленная фоновая проверка в реальном времени
 @tasks.loop(seconds=60)
 async def check_live_voice_users():
     current_time = int(time.time())
     for user_id, join_time in list(active_sessions.items()):
-        # Рассчитываем, сколько человек набежал с момента захода/последней проверки
         duration = current_time - join_time
         if duration <= 0:
             continue
             
-        # Обновляем сессию, чтобы время не дублировалось в следующем цикле
         active_sessions[user_id] = current_time
         
-        # Записываем эту минуту в базу данных
         cursor.execute("INSERT OR IGNORE INTO users (user_id, total_seconds) VALUES (?, 0)", (user_id,))
         cursor.execute("UPDATE users SET total_seconds = total_seconds + ? WHERE user_id = ?", (duration, user_id))
         conn.commit()
         
-        # Получаем обновленное время для выдачи ролей
         cursor.execute("SELECT total_seconds FROM users WHERE user_id = ?", (user_id,))
         res = cursor.fetchone()
         if res:
-            total_seconds = res[0]
-            # Ищем пользователя на серверах бота и проверяем роли "на лету"
+            total_seconds = res[0]  # Исправлено: извлекаем число из кортежа базы данных
             for guild in bot.guilds:
                 member = guild.get_member(user_id)
+                if not member:
+                    try:
+                        member = await guild.fetch_member(user_id)
+                    except:
+                        continue
                 if member:
                     await manage_time_roles(member, total_seconds / 3600)
 
@@ -165,7 +161,6 @@ async def on_ready():
     print(f"Бот {bot.user} успешно запущен и готов к работе!")
     print(f"Канал для логов и команд установлен на ID: {LOG_CHANNEL_ID}")
     print(f"==========================================")
-    # Запускаем фоновую ежеминутную проверку
     if not check_live_voice_users.is_running():
         check_live_voice_users.start()
 
@@ -193,7 +188,8 @@ async def on_voice_state_update(member, before, after):
 
             cursor.execute("SELECT total_seconds FROM users WHERE user_id = ?", (user_id,))
             total_seconds = cursor.fetchone()
-            await manage_time_roles(member, total_seconds / 3600)
+            if total_seconds:
+                await manage_time_roles(member, total_seconds[0] / 3600)
 
 @bot.command(name="time")
 async def show_voice_time(ctx, target_member: discord.Member = None):
@@ -217,7 +213,7 @@ async def show_voice_time(ctx, target_member: discord.Member = None):
 
     cursor.execute("SELECT total_seconds FROM users WHERE user_id = ?", (user_to_check.id,))
     result = cursor.fetchone()
-    saved_seconds = result if result else 0
+    saved_seconds = result[0] if result else 0
 
     if user_to_check.id in active_sessions:
         saved_seconds += (current_time - active_sessions[user_to_check.id])
