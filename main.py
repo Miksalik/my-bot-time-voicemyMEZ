@@ -23,7 +23,9 @@ LOG_CHANNEL_ID = 1536149382469255278  # ЗАМЕНИТЕ НА ID ТЕКСТОВ�
 # ===============================
 
 # Подключение базы данных SQLite
-conn = sqlite3.connect("voice_time.db")
+DATA_DIR = os.getenv('DATA_DIR', '/app/data')
+db_path = os.path.join(DATA_DIR, 'voice_time.db')
+conn = sqlite3.connect(db_path)
 cursor = conn.cursor()
 cursor.execute("""
 CREATE TABLE IF NOT EXISTS users (
